@@ -1,0 +1,89 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小屋直播监控 · 大冰的小屋</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3efe5;color:#272922;font:16px/1.6 -apple-system,"PingFang SC",sans-serif}
+main{max-width:980px;margin:auto;padding:clamp(24px,6vw,76px) 24px}header{border-top:5px solid #333b32;padding-top:18px;display:flex;justify-content:space-between;align-items:baseline;gap:14px}
+h1,h2{font-family:"Songti SC","STSong",serif;margin:0}h1{font-size:clamp(32px,5vw,56px);letter-spacing:-.05em}h2{font-size:23px}
+header span{color:#7c4f37}section{margin-top:32px;border-top:1px solid #aaa599;padding-top:18px}
+form,.actions,.bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.bar{justify-content:space-between;margin-bottom:14px}
+button,input{font:inherit;border:1px solid #aaa69c;border-radius:5px;background:#fffdf7;padding:.45em .8em;color:inherit}button{cursor:pointer}button:disabled{opacity:.55;cursor:wait}form button{background:#323f32;color:white}
+form input[type=url]{flex:2;min-width:min(290px,100%)}input[type=text]{width:9.5em}p{margin:.6em 0;color:#59594f}
+.row{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:12px;padding:16px 0;border-bottom:1px solid #d9d4c8}.row a{color:#294737;font-size:18px}.row small{display:block;color:#65655c}.state{font-weight:650;color:#75593b}.active{color:#276346}
+#events{padding-left:20px;color:#56584f;font-size:14px}.empty{padding:24px 0}label{white-space:nowrap}#note{color:#82421f}@media(max-width:580px){header{display:block}.row{grid-template-columns:1fr auto}.row .state{grid-row:2}.actions{margin-top:5px}}
+</style><main><header><h1>小屋直播监控</h1><span>#大冰的小屋</span></header>
+<p id="hosted" hidden><a href="https://workbuddy.link/p/7ai5uaNUwJbKmW1nf4Efpt">使用在线房间检测服务 ↗</a> · 此页可直接检测 HLS 直播源。</p><section><h2>添加直播间</h2><p>输入抖音、哔哩哔哩房间地址，或允许跨域读取的 HTTPS 直播源（.m3u8）。</p>
+<form id="add"><input id="room" type="url" placeholder="https://live.douyin.com/房间号" aria-label="直播间网址" required><input id="alias" type="text" maxlength="40" placeholder="房间备注（可选）" aria-label="房间备注"><button>添加并检查</button></form><p id="note" role="status"></p></section>
+<section><div class="bar"><h2>关注的直播间</h2><div class="actions"><label><input type="checkbox" id="auto" checked> 每分钟检查</label><button id="refresh">立即检查</button></div></div><div id="list"></div></section>
+<section><h2>状态记录</h2><p>仅记录首次查询及状态变化；关注列表和最近 50 条记录保存在当前浏览器。</p><ol id="events"></ol></section></main>
+<script>
+const by=id=>document.getElementById(id);
+by('hosted').hidden=!location.hostname.endsWith('.github.io');
+const key='xiaowu-monitor-v1';
+let saved={};try{saved=JSON.parse(localStorage.getItem(key))||{}}catch{}
+let rooms=Array.isArray(saved.rooms)?saved.rooms:[],events=Array.isArray(saved.events)?saved.events:[];
+let running=false;const time=()=>new Date().toLocaleString('zh-CN',{hour12:false});
+by('auto').checked=saved.auto!==false;
+function save(){try{localStorage.setItem(key,JSON.stringify({rooms,events,auto:by('auto').checked}))}catch{}}
+function element(tag,text,cls){const node=document.createElement(tag);node.textContent=text;if(cls)node.className=cls;return node}
+function draw(){
+ const list=by('list');list.replaceChildren();
+ if(!rooms.length)list.append(element('p','还没有关注的直播间。添加后，这里会显示状态和最近检查时间。','empty'));
+ for(const r of rooms){
+  const row=element('article','','row'),identity=element('div',''),url=r.platform==='douyin'?'https://live.douyin.com/':'https://live.bilibili.com/';
+  const link=element('a',r.name);link.href=r.platform==='hls'?r.address:url+r.room;link.target='_blank';link.rel='noopener';identity.append(link,element('small',(r.platform==='hls'?'HLS 信号源':r.platform==='douyin'?'抖音':'哔哩哔哩')+' · '+r.room+' · '+(r.checked||'尚未检查')));
+  if(r.reason)identity.append(element('small',r.reason));
+  const remove=element('button','移除');remove.onclick=()=>{rooms=rooms.filter(x=>x!==r);save();draw()};
+  row.append(identity,element('span',r.state||'待检查','state '+(r.state==='直播中'?'active':'')),remove);list.append(row);
+ }
+ by('refresh').disabled=running||!rooms.length;
+ by('events').replaceChildren(...events.map(e=>element('li',e)));
+}
+async function samplePlaylist(address, depth=0) {
+ const reply=await fetch(address,{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(10000)});
+ if(!reply.ok)throw Error('读取播放列表失败');
+ const lines=(await reply.text()).trim().split(/\r?\n/).map(s=>s.trim());
+ if(lines[0]!=='#EXTM3U')throw Error('地址未返回 HLS 播放列表');
+ const variant=lines.findIndex(line=>line.startsWith('#EXT-X-STREAM-INF:'));
+ if(variant>=0){
+   if(depth>=2 || !lines[variant+1] || lines[variant+1].startsWith('#'))throw Error('播放清单格式异常');
+   const next=new URL(lines[variant+1],reply.url);
+   if(next.protocol!=='https:')throw Error('需要 HTTPS 播放清单');
+   return samplePlaylist(next.href,depth+1);
+ }
+ const segments=lines.filter(s=>s && !s.startsWith('#'));
+ if(!segments.length || !lines.some(s=>s.startsWith('#EXTINF:')))throw Error('没有可用的视频片段');
+ const seq=lines.find(s=>s.startsWith('#EXT-X-MEDIA-SEQUENCE:'))||'';
+ return {finished:lines.includes('#EXT-X-ENDLIST'),marker:seq+'|'+segments.at(-1)};
+}
+async function hlsState(r){
+ try {
+   const sample=await samplePlaylist(r.address);
+   if(sample.finished)return {state:'已结束 / 点播',reason:'播放列表含结束标记'};
+   const state=r.marker ? (sample.marker===r.marker?'未见新片段':'直播中'):'等待下次采样';
+   r.marker=sample.marker;
+   return {state,reason:'已读取播放列表，按相邻采样判断片段是否持续更新'};
+ }catch{return {state:'未知',reason:'浏览器无法读取播放清单，请核对地址、有效期和跨域许可'};}
+}
+
+async function check(r){
+ let value;
+ try{
+   if(r.platform==='hls')value=await hlsState(r);
+   else if(window.__SMART_PAGE__?.workbench){const result=await window.__SMART_PAGE__.workbench.callTool('check_room',{platform:r.platform,room:r.room});if(result.isError)throw Error();value=result.structuredContent;}
+   else{const url=new URL('/api/room',location.href);url.search=new URLSearchParams({platform:r.platform,room:r.room});const result=await fetch(url,{signal:AbortSignal.timeout(14000)});if(!result.ok)throw Error();value=await result.json();}
+   if(!value?.state)throw Error();
+ }catch{value={state:'未知',reason:location.protocol==='file:'?'请通过 WorkBuddy 发布页或项目内 npm start 打开的地址检测':'检测服务暂不可用，可打开房间核对'};}
+ if(!rooms.includes(r))return;
+ if(r.state!==value.state){events.unshift(time()+'　'+r.name+'　'+(r.state?r.state+' → ':'')+value.state);events=events.slice(0,50);}
+ Object.assign(r,{state:value.state,reason:value.title||value.reason,checked:time()});save();draw();
+}
+async function refresh(){if(running)return;running=true;draw();try{for(const r of [...rooms])await check(r)}finally{running=false;draw()}}
+by('refresh').onclick=refresh;by('auto').onchange=save;
+by('add').onsubmit=async e=>{e.preventDefault();by('note').textContent='';let url;try{url=new URL(by('room').value.trim())}catch{}
+ const hls=url?.protocol==='https:' && /\.m3u8$/i.test(url.pathname) && !url.username && !url.password;
+ const platform=hls?'hls':({'live.douyin.com':'douyin','live.bilibili.com':'bilibili'})[url?.hostname],room=hls?url.hostname:url?.pathname.match(/^\/(\d{1,22})\/?$/)?.[1];
+ if(!platform||!room||!['https:','http:'].includes(url.protocol)){by('note').textContent='请输入含数字房间号的直播间地址，或 HTTPS .m3u8 清单。';return;}
+ if(rooms.some(r=>hls?r.address===url.href:r.room===room&&r.platform===platform)){by('note').textContent='这个直播间已在关注列表中。';return;}
+ const r={platform,room,address:hls?url.href:undefined,name:by('alias').value.trim()||'直播间 '+room};rooms.push(r);save();by('add').reset();draw();await check(r);};
+draw();if(by('auto').checked&&rooms.length)refresh();setInterval(()=>{if(by('auto').checked&&rooms.length)refresh()},60000);
+</script></html>
