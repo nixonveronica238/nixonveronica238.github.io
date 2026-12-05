@@ -1,0 +1,11 @@
+{
+  "schemaVersion": "wb.manifest/1",
+  "name": "xiaowu-live-monitor",
+  "tools": [{
+    "name": "check_room",
+    "description": "查询指定抖音或哔哩哔哩公开直播间的开播状态",
+    "inputSchema": {"type":"object","properties":{"platform":{"type":"string","enum":["douyin","bilibili"]},"room":{"type":"string","pattern":"^[0-9]{1,22}$"}},"required":["platform","room"],"additionalProperties":false},
+    "annotations": {"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true},
+    "_meta": {"wb/visibility":["ui"],"wb/allowAnonymous":true,"wb/timeoutMs":12000}
+  }]
+}
